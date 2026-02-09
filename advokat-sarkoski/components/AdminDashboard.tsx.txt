@@ -1,0 +1,405 @@
+
+import React, { useState, useMemo } from 'react';
+import { User, Message, AppNotification, Appointment } from '../types';
+import Calendar from './Calendar';
+
+interface AdminDashboardProps {
+  user: User;
+  appointments: Appointment[];
+  guestInquiries: Message[];
+  clientMessages: Message[];
+  globalMessages: Message[];
+  privateLawyerMessages: Message[];
+  officeInfoList: Message[];
+  notifications: AppNotification[];
+  onSendBroadcast: (msg: string) => void;
+  onDeleteBroadcast: (id: string) => void;
+  onSendPrivateNotice: (clientId: string, text: string) => void;
+  onDeletePrivateNotice: (id: string) => void;
+  onSendOfficeInfo: (text: string) => void;
+  onDeleteOfficeInfo: (id: string) => void;
+  onDeleteGuestInquiry: (id: string) => void;
+  onDeleteClientMessage: (id: string) => void;
+  onReplyToClient: (id: string, text: string) => void;
+  onAddAppointment: (app: Appointment) => void;
+  onUpdateAppointment: (id: string, updates: Partial<Appointment>, action: 'approve' | 'reject' | 'change') => void;
+  onNewAppointmentRequest: (name: string) => void;
+}
+
+const AdminDashboard: React.FC<AdminDashboardProps> = ({ 
+  user, appointments, guestInquiries, clientMessages, globalMessages, privateLawyerMessages, officeInfoList,
+  notifications, onSendBroadcast, onDeleteBroadcast, onSendPrivateNotice, onDeletePrivateNotice, onSendOfficeInfo, 
+  onDeleteOfficeInfo, onDeleteGuestInquiry, onDeleteClientMessage, onReplyToClient, onAddAppointment, onUpdateAppointment, onNewAppointmentRequest
+}) => {
+  const [view, setView] = useState<'home' | 'calendar' | 'clients' | 'clientProfile' | 'privateModal' | 'officeInfoModal'>('home');
+  const [broadcast, setBroadcast] = useState('');
+  const [replyInputs, setReplyInputs] = useState<Record<string, string>>({});
+  const [selectedClient, setSelectedClient] = useState<User | null>(null);
+  const [targetSearch, setTargetSearch] = useState('');
+  const [selectedTarget, setSelectedTarget] = useState<User | null>(null);
+  const [noticeText, setNoticeText] = useState('');
+  const [newOfficeInfo, setNewOfficeInfo] = useState('');
+
+  // Листа на клиенти со нивните нови кориснички имиња (име и презиме)
+  const mockClients: User[] = [
+    { id: 'client-1', fullName: 'Марко Марковски', username: 'Марко Марковски', role: 'client' as any },
+    { id: 'client-2', fullName: 'Ана Стојановска', username: 'Ана Стојановска', role: 'client' as any },
+    { id: 'client-3', fullName: 'Бојан Петров', username: 'Бојан Петров', role: 'client' as any },
+  ];
+
+  const handleReplyChange = (id: string, text: string) => {
+    setReplyInputs(prev => ({ ...prev, [id]: text }));
+  };
+
+  const handleSendReply = (id: string) => {
+    const text = replyInputs[id];
+    if (!text || !text.trim()) return;
+    onReplyToClient(id, text);
+    handleReplyChange(id, '');
+  };
+
+  const filteredClients = useMemo(() => {
+    if (!targetSearch.trim()) return [];
+    return mockClients.filter(c => c.fullName.toLowerCase().includes(targetSearch.toLowerCase()));
+  }, [targetSearch]);
+
+  const monthNames = ["Јануари", "Февруари", "Март", "Април", "Мај", "Јуни", "Јули", "Август", "Септември", "Октомври", "Ноември", "Декември"];
+  
+  const getFormattedDate = (app: Appointment) => {
+    const d = new Date();
+    const target = new Date(d.getFullYear(), d.getMonth() + app.monthOffset, 1);
+    return `${app.date} ${monthNames[target.getMonth()]}`;
+  };
+
+  const pendingAppointments = useMemo(() => {
+    return appointments.filter(a => a.status === 'pending');
+  }, [appointments]);
+
+  const clientAppointmentHistory = useMemo(() => {
+    if (!selectedClient) return [];
+    return appointments.filter(a => a.clientName === selectedClient.fullName && a.status !== 'pending');
+  }, [appointments, selectedClient]);
+
+  return (
+    <div className="p-6 space-y-6 animate-fade-in pb-24">
+      <header>
+        <h2 className="text-2xl font-bold font-serif text-amber-500 uppercase leading-tight">Адвокат Саркоски</h2>
+        <p className="text-sm text-slate-400 uppercase font-bold tracking-tighter">Управување</p>
+      </header>
+
+      {/* 1. Нови Барања за Термини */}
+      {pendingAppointments.length > 0 && (
+        <div className="space-y-4 animate-bounce-subtle">
+           <h3 className="text-sm font-black text-yellow-500 uppercase tracking-widest flex items-center gap-2">
+             <span className="w-2 h-2 rounded-full bg-yellow-500 animate-pulse"></span>
+             Нови барања ({pendingAppointments.length})
+           </h3>
+           <div className="space-y-3">
+             {pendingAppointments.map(app => (
+               <div key={app.id} className="p-5 bg-slate-900 border border-yellow-500/20 rounded-[2rem] shadow-xl space-y-4">
+                 <div className="flex justify-between items-start">
+                   <div>
+                     <div className="text-[10px] font-black text-slate-500 uppercase tracking-tighter">Клиент бара термин:</div>
+                     <div className="text-sm font-bold text-white uppercase">{app.clientName}</div>
+                   </div>
+                   <div className="text-right">
+                     <div className="text-[10px] font-black text-yellow-500 uppercase">{getFormattedDate(app)}</div>
+                     <div className="text-xs font-bold text-slate-400">{app.time} часот</div>
+                   </div>
+                 </div>
+                 <div className="grid grid-cols-2 gap-3">
+                    <button 
+                      onClick={() => onUpdateAppointment(app.id, { status: 'confirmed' }, 'approve')}
+                      className="py-3 bg-blue-600 text-white font-black rounded-xl text-[10px] uppercase tracking-widest"
+                    >
+                      ПРИФАТИ
+                    </button>
+                    <button 
+                      onClick={() => onUpdateAppointment(app.id, {}, 'reject')}
+                      className="py-3 bg-red-600/10 border border-red-600/30 text-red-500 font-black rounded-xl text-[10px] uppercase tracking-widest"
+                    >
+                      ОДБИЈ
+                    </button>
+                 </div>
+               </div>
+             ))}
+           </div>
+        </div>
+      )}
+
+      {/* 2. Главни Копчиња */}
+      <div className="grid grid-cols-2 gap-4">
+        <button onClick={() => setView('calendar')} className="p-5 bg-slate-900 border border-slate-800 rounded-3xl text-left flex flex-col gap-2 hover:border-amber-500/30 transition-all shadow-xl relative overflow-hidden group">
+          <span className="text-3xl">📅</span>
+          <div className="font-bold text-sm text-slate-100 uppercase tracking-tight">Календар</div>
+        </button>
+        <button onClick={() => setView('clients')} className="p-5 bg-slate-900 border border-slate-800 rounded-3xl text-left flex flex-col gap-2 hover:border-amber-500/30 transition-all shadow-xl relative overflow-hidden group">
+          <span className="text-3xl">👥</span>
+          <div className="font-bold text-sm text-slate-100 uppercase tracking-tight">Клиенти</div>
+        </button>
+      </div>
+
+      {/* 3. Брзи Известувања Копчиња */}
+      <div className="grid grid-cols-2 gap-4">
+        <button onClick={() => setView('privateModal')} className="p-5 bg-amber-600/10 border border-amber-600/20 rounded-3xl text-left space-y-2 hover:bg-amber-600/20 transition-all">
+          <span className="text-2xl">📩</span>
+          <div className="font-bold text-xs text-amber-500 uppercase tracking-tighter">Лична Порака</div>
+        </button>
+        <button onClick={() => setView('officeInfoModal')} className="p-5 bg-blue-600/10 border border-blue-600/20 rounded-3xl text-left space-y-2 hover:bg-blue-600/20 transition-all">
+          <span className="text-2xl">ℹ️</span>
+          <div className="font-bold text-xs text-blue-500 uppercase tracking-tighter">Упатства</div>
+        </button>
+      </div>
+
+      {/* 4. Глобално известување (Broadcast) */}
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 space-y-4 shadow-2xl">
+        <h3 className="font-bold text-amber-500 text-[10px] uppercase tracking-widest flex items-center gap-2">📢 Бродкаст објава</h3>
+        <textarea 
+          value={broadcast}
+          onChange={(e) => setBroadcast(e.target.value)}
+          className="w-full bg-slate-950 border border-slate-800 rounded-2xl p-4 text-sm outline-none focus:border-amber-500/50 min-h-[80px]"
+          placeholder="Напишете порака до сите..."
+        />
+        <button 
+          onClick={() => { if(broadcast.trim()) { onSendBroadcast(broadcast); setBroadcast(''); } }}
+          className="w-full py-4 bg-amber-600 text-slate-950 font-black rounded-xl text-[10px] uppercase tracking-widest shadow-lg shadow-amber-600/20"
+        >
+          ИСПРАТИ БРОДКАСТ
+        </button>
+
+        {/* ПРЕТХОДНИ БРОДКАСТ ОБЈАВИ */}
+        {globalMessages.length > 0 && (
+          <div className="pt-4 border-t border-slate-800 space-y-3">
+            <h4 className="text-[9px] font-black text-slate-500 uppercase tracking-widest px-1">Претходни објави ({globalMessages.length})</h4>
+            <div className="space-y-2">
+              {globalMessages.map(m => (
+                <div key={m.id} className="p-4 bg-slate-950/50 border border-slate-800 rounded-2xl relative group animate-fade-in shadow-inner">
+                  <button 
+                    onClick={() => onDeleteBroadcast(m.id!)} 
+                    className="absolute top-2 right-2 w-6 h-6 flex items-center justify-center bg-slate-900 border border-slate-800 rounded-lg text-slate-600 hover:text-red-500 transition-colors"
+                  >
+                    ✕
+                  </button>
+                  <p className="text-[11px] text-slate-300 leading-relaxed italic pr-6">"{m.text}"</p>
+                  <div className="text-[8px] text-slate-600 font-bold uppercase pt-2 flex justify-between">
+                    <span>{m.timestamp.toLocaleDateString()}</span>
+                    <span>{m.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 5. Прашања од ГОСТИ */}
+      <div className="space-y-4">
+        <h3 className="text-lg font-bold font-serif text-amber-500 uppercase tracking-widest">Прашања од гости ({guestInquiries.length})</h3>
+        <div className="space-y-4">
+          {guestInquiries.length === 0 ? (
+            <div className="text-center p-8 bg-slate-900/50 rounded-3xl border border-slate-800 text-slate-500 text-xs italic">Нема нови прашања.</div>
+          ) : (
+            guestInquiries.map((q) => (
+              <div key={q.id} className="p-5 bg-slate-900 border border-slate-800 rounded-3xl space-y-3 border-l-4 border-l-amber-500 relative animate-fade-in shadow-xl">
+                <div className="flex justify-between items-start">
+                   <div className="text-[10px] text-amber-500 font-black uppercase tracking-widest">Гостин</div>
+                   <button onClick={() => onDeleteGuestInquiry(q.id!)} className="text-slate-600 hover:text-red-500 p-1">✕</button>
+                </div>
+                <p className="text-xs text-slate-200 italic leading-relaxed">"{q.text}"</p>
+                <div className="pt-2 border-t border-slate-800">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-tighter">📞 Контакт: {q.contactInfo}</span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* 6. Прашања од КЛИЕНТИ */}
+      <div className="space-y-4">
+        <h3 className="text-lg font-bold font-serif text-blue-500 uppercase tracking-widest">Прашања од клиенти ({clientMessages.length})</h3>
+        <div className="space-y-4">
+          {clientMessages.length === 0 ? (
+            <div className="text-center p-8 bg-slate-900/50 rounded-3xl border border-slate-800 text-slate-500 text-xs italic">Нема нови пораки.</div>
+          ) : (
+            clientMessages.map((msg) => (
+              <div key={msg.id} className="p-5 bg-slate-900 border border-slate-800 rounded-3xl space-y-4 border-l-4 border-l-blue-500 relative shadow-xl animate-fade-in">
+                <div className="flex justify-between items-center text-xs">
+                  <span className="font-bold text-slate-300 uppercase tracking-tighter">{msg.senderName}</span>
+                  <button onClick={() => onDeleteClientMessage(msg.id!)} className="text-slate-600 hover:text-red-500 p-1">✕</button>
+                </div>
+                <div className="bg-slate-950/50 p-4 rounded-xl italic text-xs text-slate-200">"{msg.text}"</div>
+                {msg.replyText ? (
+                  <div className="bg-amber-500/5 p-4 rounded-xl border border-amber-500/20 text-xs text-slate-300">
+                    <div className="text-[8px] font-black text-amber-600 uppercase mb-1">Одговор:</div>
+                    {msg.replyText}
+                  </div>
+                ) : (
+                  <div className="space-y-2 pt-2">
+                    <textarea 
+                      value={replyInputs[msg.id!] || ''}
+                      onChange={(e) => handleReplyChange(msg.id!, e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs outline-none focus:border-blue-500"
+                      placeholder="Напишете одговор..."
+                    />
+                    <button onClick={() => handleSendReply(msg.id!)} className="w-full py-3 bg-blue-600 text-white font-black rounded-xl text-[10px] uppercase tracking-widest">ОДГОВОРИ</button>
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* MODALS SECTION */}
+      {view === 'calendar' && (
+        <div className="fixed inset-0 z-[200] bg-slate-950 overflow-y-auto p-6 animate-slide-up">
+           <div className="flex justify-between items-center mb-6">
+             <h3 className="text-xl font-bold font-serif text-amber-500 uppercase tracking-widest">Менаџирање термини</h3>
+             <button onClick={() => { setView('home'); setSelectedClient(null); }} className="w-10 h-10 bg-slate-900 rounded-full text-slate-400">✕</button>
+           </div>
+           <Calendar 
+              role="admin" 
+              appointments={appointments} 
+              onSave={onAddAppointment} 
+              onUpdate={onUpdateAppointment} 
+              prefillName={selectedClient?.fullName} 
+           />
+        </div>
+      )}
+
+      {view === 'clients' && (
+        <div className="fixed inset-0 z-[100] bg-slate-950 p-6 flex flex-col animate-slide-up overflow-y-auto">
+          <div className="flex justify-between items-center mb-8">
+            <h3 className="text-xl font-bold font-serif text-amber-500 uppercase tracking-widest">Листа на Клиенти</h3>
+            <button onClick={() => setView('home')} className="w-10 h-10 bg-slate-900 rounded-full text-slate-400">✕</button>
+          </div>
+          <div className="space-y-3">
+            {mockClients.map(client => (
+              <button key={client.id} onClick={() => { setSelectedClient(client); setView('clientProfile'); }} className="w-full p-5 bg-slate-900 border border-slate-800 rounded-3xl flex items-center justify-between hover:border-amber-500/50 transition-all shadow-xl">
+                <div className="font-bold text-sm text-slate-100">{client.fullName}</div>
+                <span className="text-amber-500">▶</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {view === 'clientProfile' && selectedClient && (
+        <div className="fixed inset-0 z-[110] bg-slate-950 p-6 flex flex-col animate-slide-up overflow-y-auto pb-20">
+          <div className="flex justify-between items-center mb-8">
+            <h3 className="text-xl font-bold font-serif text-amber-500 uppercase tracking-widest">{selectedClient.fullName}</h3>
+            <button onClick={() => setView('clients')} className="w-10 h-10 bg-slate-900 rounded-full text-slate-400">✕</button>
+          </div>
+          
+          <div className="space-y-8">
+            <button 
+              onClick={() => setView('calendar')}
+              className="w-full p-6 bg-amber-600 text-slate-950 font-black rounded-[2rem] flex items-center justify-between shadow-xl active:scale-95 transition-all"
+            >
+              <div className="text-left">
+                <div className="text-xs uppercase tracking-widest opacity-80">Закажи нов термин за</div>
+                <div className="text-lg uppercase">{selectedClient.fullName.split(' ')[0]}</div>
+              </div>
+              <span className="text-3xl">📅</span>
+            </button>
+
+            <div className="bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4 shadow-2xl">
+              <h4 className="text-xs font-black text-blue-500 uppercase border-b border-slate-800 pb-2 tracking-widest">Историја на термини</h4>
+              {clientAppointmentHistory.length === 0 ? (
+                <p className="text-slate-500 text-[10px] italic uppercase tracking-widest text-center py-4">Нема податоци.</p>
+              ) : (
+                <div className="space-y-3">
+                  {clientAppointmentHistory.map(app => (
+                    <div key={app.id} className={`p-4 rounded-2xl border flex flex-col gap-1 ${app.type === 'trial' ? 'bg-red-600/5 border-red-600/20' : 'bg-blue-600/5 border-blue-600/20'}`}>
+                      <div className="text-xs font-bold text-white">{getFormattedDate(app)}</div>
+                      <div className={`text-[9px] font-black uppercase tracking-widest ${app.type === 'trial' ? 'text-red-500' : 'text-blue-500'}`}>
+                        {app.time} часот - {app.type === 'trial' ? 'СУДЕЊЕ' : 'СОСТАНОК'}
+                      </div>
+                      {app.remarks && <p className="text-[9px] text-slate-500 italic mt-1">"{app.remarks}"</p>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Office Info Modal */}
+      {view === 'officeInfoModal' && (
+        <div className="fixed inset-0 z-[200] bg-slate-950 p-6 flex flex-col animate-slide-up overflow-y-auto pb-20">
+          <div className="flex justify-between items-center mb-8">
+            <h3 className="text-xl font-bold font-serif text-blue-500 uppercase tracking-widest">Управувај со Упатства</h3>
+            <button onClick={() => setView('home')} className="w-10 h-10 bg-slate-900 rounded-full text-slate-400">✕</button>
+          </div>
+          <div className="space-y-6">
+             <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 space-y-4">
+               <textarea 
+                 value={newOfficeInfo}
+                 onChange={(e) => setNewOfficeInfo(e.target.value)}
+                 className="w-full bg-slate-950 border border-slate-800 rounded-2xl px-5 py-4 text-sm min-h-[120px] outline-none focus:border-blue-500/50 shadow-inner"
+                 placeholder="Напишете упатство..."
+               />
+               <button 
+                 onClick={() => { if(newOfficeInfo.trim()) { onSendOfficeInfo(newOfficeInfo); setNewOfficeInfo(''); } }}
+                 className="w-full py-4 bg-blue-600 text-white font-black rounded-xl uppercase tracking-widest"
+               >
+                 ОБЈАВИ ИНФОРМАЦИЈА
+               </button>
+             </div>
+             <div className="space-y-3">
+                {officeInfoList.map(info => (
+                  <div key={info.id} className="p-4 bg-slate-900 border border-slate-800 rounded-2xl relative shadow-lg">
+                    <button onClick={() => onDeleteOfficeInfo(info.id!)} className="absolute top-3 right-3 text-slate-600 hover:text-red-500 p-1">✕</button>
+                    <p className="text-xs text-slate-200 leading-relaxed italic pr-6">"{info.text}"</p>
+                  </div>
+                ))}
+             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Private Notice Modal */}
+      {view === 'privateModal' && (
+        <div className="fixed inset-0 z-[200] bg-slate-950 p-6 flex flex-col animate-slide-up">
+          <div className="flex justify-between items-center mb-8">
+            <h3 className="text-xl font-bold font-serif text-amber-500 uppercase tracking-widest">Лично Известување</h3>
+            <button onClick={() => setView('home')} className="w-10 h-10 bg-slate-900 rounded-full text-slate-400">✕</button>
+          </div>
+          <div className="space-y-6">
+            <input 
+              type="text"
+              placeholder="Пребарај име..."
+              value={selectedTarget ? selectedTarget.fullName : targetSearch}
+              onChange={(e) => { setTargetSearch(e.target.value); if(selectedTarget) setSelectedTarget(null); }}
+              className="w-full bg-slate-900 border border-slate-800 rounded-2xl px-5 py-4 text-sm outline-none"
+            />
+            {filteredClients.length > 0 && !selectedTarget && (
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl max-h-40 overflow-y-auto">
+                {filteredClients.map(c => (
+                  <button key={c.id} onClick={() => { setSelectedTarget(c); setTargetSearch(''); }} className="w-full p-4 text-left text-sm border-b border-slate-800">{c.fullName}</button>
+                ))}
+              </div>
+            )}
+            <textarea 
+              value={noticeText}
+              onChange={(e) => setNoticeText(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-800 rounded-2xl px-5 py-4 text-sm min-h-[150px] outline-none"
+              placeholder="Порака..."
+            />
+            <button 
+              onClick={() => { if(selectedTarget && noticeText.trim()) { onSendPrivateNotice(selectedTarget.id, noticeText); setNoticeText(''); setSelectedTarget(null); setView('home'); } }}
+              disabled={!selectedTarget || !noticeText.trim()}
+              className="w-full py-5 bg-amber-600 text-slate-950 font-black rounded-2xl uppercase tracking-widest disabled:opacity-30 shadow-xl"
+            >
+              ПРАТИ ИЗВЕСТУВАЊЕ
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default AdminDashboard;

@@ -1,0 +1,299 @@
+
+import React, { useState, useCallback } from 'react';
+import { UserRole, User, Message, AppNotification, Appointment } from './types';
+import Login from './components/Login';
+import AdminDashboard from './components/AdminDashboard';
+import ClientDashboard from './components/ClientDashboard';
+import NotificationBell from './components/NotificationBell';
+
+const GLOBAL_CLIENTS = [
+  { id: 'client-1', fullName: 'Марко Марковски' },
+  { id: 'client-2', fullName: 'Ана Стојановска' },
+  { id: 'client-3', fullName: 'Бојан Петров' },
+];
+
+const App: React.FC = () => {
+  const [user, setUser] = useState<User | null>(null);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [isQRModalOpen, setIsQRModalOpen] = useState(false);
+  const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false);
+  
+  const [appointments, setAppointments] = useState<Appointment[]>([
+    { id: 'a1', clientName: 'Марко Марковски', date: 15, monthOffset: 0, time: '10:00', status: 'trial', type: 'trial', judge: 'Судија Петров', courtroom: 'Б-12' },
+    { id: 'a2', clientName: 'Марко Марковски', date: 15, monthOffset: 0, time: '10:30', status: 'trial', type: 'trial' },
+    { id: 'a3', clientName: 'Ана Стојановска', date: 18, monthOffset: 0, time: '12:00', status: 'confirmed', type: 'meeting' },
+  ]);
+  
+  const [guestInquiries, setGuestInquiries] = useState<Message[]>([
+    { id: 'g1', text: 'Сакам да се консултирам за развод и поделба на имот.', contactInfo: '070/123-456', timestamp: new Date(Date.now() - 7200000) }
+  ]);
+  
+  const [clientMessages, setClientMessages] = useState<Message[]>([]);
+  const [globalMessages, setGlobalMessages] = useState<Message[]>([]);
+  const [privateLawyerMessages, setPrivateLawyerMessages] = useState<Message[]>([]);
+  const [officeInfoList, setOfficeInfoList] = useState<Message[]>([]);
+
+  const handleShare = async () => {
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Адвокат Саркоски',
+          text: 'Пристапете до Вашите адвокатски предмети и рочишта во реално време.',
+          url: window.location.href,
+        });
+      } catch (err) {
+        if (err instanceof Error && err.name !== 'AbortError') {
+          setIsQRModalOpen(true);
+        }
+      }
+    } else {
+      setIsQRModalOpen(true);
+    }
+  };
+
+  const confirmLogout = () => {
+    setUser(null);
+    setIsLogoutConfirmOpen(false);
+    sessionStorage.clear();
+    window.scrollTo(0, 0);
+  };
+
+  const playNotificationSound = useCallback(() => {
+    try {
+      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const oscillator = audioCtx.createOscillator();
+      const gainNode = audioCtx.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(880, audioCtx.currentTime);
+      oscillator.frequency.exponentialRampToValueAtTime(440, audioCtx.currentTime + 0.1);
+      gainNode.gain.setValueAtTime(0.05, audioCtx.currentTime);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.3);
+      oscillator.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+      oscillator.start();
+      oscillator.stop(audioCtx.currentTime + 0.3);
+    } catch (e) {}
+  }, []);
+
+  const addNotification = useCallback((notif: Omit<AppNotification, 'id' | 'timestamp' | 'isRead'>) => {
+    const newNotif: AppNotification = {
+      ...notif,
+      id: Math.random().toString(36).substr(2, 9),
+      timestamp: new Date(),
+      isRead: false
+    };
+    setNotifications(prev => [newNotif, ...prev]);
+    playNotificationSound();
+  }, [playNotificationSound]);
+
+  const handleLogin = (u: User) => {
+    setUser(u);
+  };
+
+  const handleAddAppointment = (app: Appointment) => {
+    setAppointments(prev => [...prev, app]);
+    if (app.status === 'pending') {
+      addNotification({
+        type: 'appointment_request',
+        title: 'Ново барање за термин',
+        description: `Клиентот ${app.clientName} побара термин на ${app.date}-ти во ${app.time} часот.`
+      });
+    }
+  };
+
+  const handleUpdateAppointment = (id: string, updates: Partial<Appointment>, action: 'approve' | 'reject' | 'change') => {
+    const original = appointments.find(a => a.id === id);
+    if (!original) return;
+    const targetClient = GLOBAL_CLIENTS.find(c => c.fullName === original.clientName);
+    
+    if (action === 'reject') {
+      setAppointments(prev => prev.filter(a => a.id !== id));
+      if (targetClient) {
+        addNotification({ type: 'appointment_rejected', title: 'Терминот е одбиен', description: `Барањето за термин на ${original.date}-ти е одбиено.`, targetClientId: targetClient.id });
+      }
+    } else {
+      setAppointments(prev => prev.map(a => a.id === id ? { ...a, ...updates } : a));
+      if (targetClient && action === 'approve') {
+        addNotification({ type: 'appointment_confirmed', title: 'Терминот е прифатен', description: `Вашиот состанок за ${original.date}-ти во ${original.time} часот е потврден.`, targetClientId: targetClient.id });
+      }
+    }
+  };
+
+  const handleGuestInquiry = (text: string, contact: string) => {
+    const newInquiry: Message = { id: Math.random().toString(36).substr(2, 9), text, contactInfo: contact, timestamp: new Date() };
+    setGuestInquiries(prev => [newInquiry, ...prev]);
+    addNotification({ type: 'guest_inquiry', title: 'Ново прашање од гостин', description: text.substring(0, 40) + '...' });
+  };
+
+  const handleSendClientQuestion = (text: string) => {
+    if (!user) return;
+    const newMessage: Message = { id: Math.random().toString(36).substr(2, 9), from: user.id, senderName: user.fullName, text, timestamp: new Date() };
+    setClientMessages(prev => [newMessage, ...prev]);
+    addNotification({ type: 'client_message', title: `Порака од: ${user.fullName}`, description: text.substring(0, 40) + '...', senderName: user.fullName });
+  };
+
+  const handleReplyToClient = (messageId: string, replyText: string) => {
+    setClientMessages(prev => prev.map(m => {
+      if (m.id === messageId) {
+        addNotification({ type: 'lawyer_reply', title: 'Одговор од адвокатот', description: replyText.substring(0, 40) + '...', targetClientId: m.from });
+        return { ...m, replyText, replyTimestamp: new Date() };
+      }
+      return m;
+    }));
+  };
+
+  const handleSendPrivateNotice = (clientId: string, text: string) => {
+    const newNotice: Message = { id: Math.random().toString(36).substr(2, 9), to: clientId, text, timestamp: new Date(), senderName: "Адвокат Саркоски" };
+    setPrivateLawyerMessages(prev => [newNotice, ...prev]);
+    addNotification({ type: 'private_notice', title: 'Лично известување', description: text.substring(0, 40) + '...', targetClientId: clientId });
+  };
+
+  const handleSendOfficeInfo = (text: string) => {
+    const newInfo: Message = { id: Math.random().toString(36).substr(2, 9), text, timestamp: new Date() };
+    setOfficeInfoList(prev => [newInfo, ...prev]);
+    addNotification({ type: 'office_info', title: 'НОВА ИНФОРМАЦИЈА', description: text.substring(0, 40) + '...' });
+  };
+
+  const markNotificationsRead = () => setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+  const markSpecificTypeRead = (types: AppNotification['type'][]) => setNotifications(prev => prev.map(n => types.includes(n.type) ? { ...n, isRead: true } : n));
+
+  const visibleNotifications = user ? notifications.filter(n => {
+    if (user.role === UserRole.CLIENT) {
+      if (n.targetClientId && n.targetClientId !== user.id) return false;
+      return ['broadcast', 'new_document', 'trial_update', 'appointment_confirmed', 'lawyer_reply', 'private_notice', 'office_info', 'appointment_rejected', 'appointment_rescheduled'].includes(n.type);
+    }
+    return true;
+  }) : [];
+
+  return (
+    <div className="flex flex-col h-[100dvh] w-full max-w-md mx-auto bg-slate-950 text-slate-100 relative overflow-hidden shadow-2xl border-x border-slate-800">
+      <header className="h-16 flex items-center justify-between px-6 bg-slate-900/80 backdrop-blur-lg border-b border-amber-900/10 sticky top-0 z-50 shrink-0">
+        <div className="flex items-center gap-2">
+          <GoldScaleIcon className="w-8 h-8 text-amber-500" />
+          <h1 className="font-serif font-bold text-lg tracking-tight text-amber-500 uppercase">САРКОСКИ</h1>
+        </div>
+        <div className="flex items-center gap-1">
+          {user && (
+            <button 
+              onClick={handleShare}
+              className="p-2 text-slate-400 hover:text-amber-500 transition-colors active:scale-90"
+            >
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
+              </svg>
+            </button>
+          )}
+          {user && <NotificationBell notifications={visibleNotifications} onOpen={markNotificationsRead} />}
+        </div>
+      </header>
+
+      <main className="flex-1 overflow-y-auto scrollbar-hide z-0">
+        {!user ? (
+          <Login onLogin={handleLogin} onGuestInquiry={handleGuestInquiry} />
+        ) : user.role === UserRole.ADMIN ? (
+          <AdminDashboard 
+            user={user} 
+            appointments={appointments}
+            guestInquiries={guestInquiries} 
+            clientMessages={clientMessages}
+            globalMessages={globalMessages}
+            privateLawyerMessages={privateLawyerMessages}
+            officeInfoList={officeInfoList}
+            notifications={visibleNotifications}
+            onSendBroadcast={(msg) => setGlobalMessages(prev => [{ id: Math.random().toString(36).substr(2, 9), text: msg, timestamp: new Date() }, ...prev])}
+            onDeleteBroadcast={(id) => setGlobalMessages(prev => prev.filter(m => m.id !== id))}
+            onSendPrivateNotice={handleSendPrivateNotice}
+            onDeletePrivateNotice={(id) => setPrivateLawyerMessages(prev => prev.filter(m => m.id !== id))}
+            onSendOfficeInfo={handleSendOfficeInfo}
+            onDeleteOfficeInfo={(id) => setOfficeInfoList(prev => prev.filter(i => i.id !== id))}
+            onDeleteGuestInquiry={(id) => setGuestInquiries(prev => prev.filter(q => q.id !== id))}
+            onDeleteClientMessage={(id) => setClientMessages(prev => prev.filter(m => m.id !== id))}
+            onReplyToClient={handleReplyToClient}
+            onAddAppointment={handleAddAppointment}
+            onUpdateAppointment={handleUpdateAppointment}
+            onNewAppointmentRequest={(name) => addNotification({ type: 'appointment_request', title: 'Побаран термин', description: name })}
+          />
+        ) : (
+          <ClientDashboard 
+            user={user} 
+            appointments={appointments}
+            globalMessages={globalMessages}
+            officeInfoList={officeInfoList}
+            notifications={visibleNotifications}
+            clientMessages={clientMessages.filter(m => m.from === user.id)}
+            privateLawyerMessages={privateLawyerMessages.filter(m => m.to === user.id)}
+            onSendQuestion={handleSendClientQuestion}
+            onNewDocument={() => addNotification({ type: 'new_document', title: 'Нов документ', description: 'Додаден е нов документ во Вашето досие.' })}
+            onTrialUpdate={() => addNotification({ type: 'trial_update', title: 'Ново судење', description: 'Закажано е ново судење за Вашиот предмет.' })}
+            onMarkRead={markSpecificTypeRead}
+            onAddAppointment={handleAddAppointment}
+          />
+        )}
+      </main>
+
+      {user && (
+        <footer className="p-4 bg-slate-900 border-t border-slate-800 shrink-0 z-[100] flex items-center justify-center">
+          <button 
+            onClick={() => setIsLogoutConfirmOpen(true)} 
+            className="w-full max-w-xs py-4 text-xs text-red-500/80 hover:text-red-400 transition-colors uppercase font-black tracking-[0.2em] border border-red-500/10 rounded-xl active:bg-red-500/5 active:scale-95 pointer-events-auto"
+          >
+            Одјави се од систем
+          </button>
+        </footer>
+      )}
+
+      {isLogoutConfirmOpen && (
+        <div className="fixed inset-0 z-[1000] flex items-center justify-center p-6 animate-fade-in">
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md" onClick={() => setIsLogoutConfirmOpen(false)}></div>
+          <div className="relative bg-slate-900 border border-red-500/20 p-8 rounded-[2rem] shadow-2xl max-w-xs w-full text-center space-y-6 animate-slide-up">
+            <div className="w-16 h-16 bg-red-500/10 rounded-full flex items-center justify-center mx-auto text-red-500">
+               <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
+            </div>
+            <div className="space-y-2">
+              <h3 className="text-xl font-bold text-white uppercase tracking-tight">Одјава?</h3>
+              <p className="text-xs text-slate-400 leading-relaxed italic">Дали навистина сакате да ја затворите вашата сесија?</p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <button 
+                onClick={confirmLogout}
+                className="w-full py-4 bg-red-600 text-white font-black rounded-xl text-xs uppercase tracking-widest shadow-lg shadow-red-600/20 active:scale-95 transition-all"
+              >
+                ОДЈАВИ МЕ
+              </button>
+              <button 
+                onClick={() => setIsLogoutConfirmOpen(false)}
+                className="w-full py-4 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs uppercase tracking-widest active:scale-95 transition-all"
+              >
+                ОТКАЖИ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isQRModalOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 animate-fade-in">
+          <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-md" onClick={() => setIsQRModalOpen(false)}></div>
+          <div className="relative bg-slate-900 border border-amber-500/30 p-8 rounded-[2.5rem] shadow-2xl max-w-xs w-full text-center space-y-6 animate-slide-up">
+            <button onClick={() => setIsQRModalOpen(false)} className="absolute top-4 right-4 text-slate-500 hover:text-white p-2">✕</button>
+            <GoldScaleIcon className="w-12 h-12 text-amber-500 mx-auto" />
+            <h3 className="text-xl font-bold font-serif text-amber-500 uppercase">Сподели апликација</h3>
+            <div className="bg-white p-4 rounded-3xl inline-block mx-auto border-4 border-amber-600/20 shadow-lg">
+              <img src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(window.location.href)}&bgcolor=ffffff&color=0f172a&margin=10`} alt="QR Code" className="w-48 h-48" />
+            </div>
+            <p className="text-[10px] text-slate-400 uppercase tracking-widest font-bold">Скенирајте за инсталација</p>
+            <button onClick={() => setIsQRModalOpen(false)} className="w-full py-4 bg-amber-600 text-slate-950 font-black rounded-xl text-xs uppercase tracking-widest active:scale-95 transition-all">Затвори</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const GoldScaleIcon = ({ className }: { className?: string }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 3v18" /><path d="M9 21h6" /><path d="M3 7l9-2 9 2" /><path d="M3 7c0 4 3 6 3 6s3-2 3-6" /><path d="M15 7c0 4 3 6 3 6s3-2 3-6" />
+  </svg>
+);
+
+export default App;
